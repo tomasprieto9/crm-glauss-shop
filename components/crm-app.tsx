@@ -479,6 +479,23 @@ function RepartoGanancia({ periodo, titulo, ventas, movimientos, productos, coti
 
 const NOMBRE_MEDIO: Record<MetodoPago, string> = { efectivo: 'Efectivo', transferencia: 'Transferencia', dolares: 'Dólares' }
 const pesosRedondos = (valor: number) => money(Math.round(valor))
+// Plata que se mueve: pesos (efectivo + transferencia) y dólares por separado, sin pasar los dólares a pesos.
+// Ej.: "$ 1.103.102 + US$ 205".
+const pesosYDolares = (montos: MontosPorMedio) => {
+  const pesos = Math.round(montos.efectivo + montos.transferencia), dolares = Math.round(montos.dolares * 100) / 100
+  if (!dolares) return money(pesos)
+  if (!pesos) return formatearImporte(dolares, 'dolares')
+  return `${money(pesos)} ${dolares < 0 ? '−' : '+'} ${formatearImporte(Math.abs(dolares), 'dolares')}`
+}
+const negarMontos = (montos: MontosPorMedio): MontosPorMedio => ({ efectivo: -montos.efectivo, transferencia: -montos.transferencia, dolares: -montos.dolares })
+// Todo lo que "rinde" es negativo: no rinde, la Caja Glauss le pone plata.
+const glaussLePone = (montos: MontosPorMedio) => MEDIOS.every(medio => montos[medio] <= 0) && MEDIOS.some(medio => montos[medio] < 0)
+const sumarPorMedio = (movimientos: MovimientoCaja[]): MontosPorMedio => {
+  const suma: MontosPorMedio = { efectivo: 0, transferencia: 0, dolares: 0 }
+  for (const movimiento of movimientos) suma[movimiento.medio] += movimiento.monto
+  return suma
+}
+const restarMontos = (a: MontosPorMedio, b: MontosPorMedio): MontosPorMedio => ({ efectivo: a.efectivo - b.efectivo, transferencia: a.transferencia - b.transferencia, dolares: a.dolares - b.dolares })
 
 // Cerrar caja: cada socio se lleva su ganancia (se propone de qué medio y se puede cambiar) y todo lo demás de su caja
 // pasa a la Caja Glauss, así su caja arranca de cero. El cierre queda guardado tal cual se ve acá.
@@ -510,9 +527,9 @@ function CierreModal({ ultimoCierre, abierto, productos, saldos, cotizacion, onC
     {datos.personas.map(persona => { const diferencia = persona.seLlevaPesos - Math.max(0, persona.porRetirar); const diferenciaRinde = persona.rindePesos - persona.rindeCalculado; return <div key={persona.persona} className="cierre-persona">
       <div className="cierre-persona-head"><h3>{RECIBIO[persona.persona]}</h3><span>le corresponde (50%) <b>{pesosRedondos(persona.leCorresponde)}</b>{persona.retirosPrevios > 0 && ` · ya retiró ${pesosRedondos(persona.retirosPrevios)}`}</span></div>
       <table className="cierre-tabla"><thead><tr><th></th><th>Tiene</th><th>Se lleva</th><th>A Glauss</th></tr></thead><tbody>{mediosDe(persona.persona).map(medio => <tr key={medio}><th>{medio === 'transferencia' ? 'Transf.' : NOMBRE_MEDIO[medio]}</th><td>{importe(persona.saldoAntes[medio], medio)}</td><td><input type="number" min="0" step="0.01" inputMode="decimal" value={seLleva[persona.persona][medio]} onChange={event => setSeLleva(actual => ({ ...actual, [persona.persona]: { ...actual[persona.persona], [medio]: event.target.value } }))} aria-label={`${RECIBIO[persona.persona]} se lleva en ${NOMBRE_MEDIO[medio]}`} placeholder="0" /></td><td className={persona.rinde[medio] < 0 ? 'monto-negativo' : ''}>{persona.rinde[medio] < 0 ? `Glauss le pone ${importe(-persona.rinde[medio], medio)}` : importe(persona.rinde[medio], medio)}</td></tr>)}</tbody></table>
-      <p className="cierre-resumen">Se lleva <b>{pesosRedondos(persona.seLlevaPesos)}</b> · rinde a la Caja Glauss <b>{pesosRedondos(persona.rindePesos)}</b> · su caja queda en $ 0</p>
+      <p className="cierre-resumen">Se lleva <b>{pesosYDolares(persona.seLleva)}</b> · {glaussLePone(persona.rinde) ? <>la Caja Glauss le pone <b>{pesosYDolares(negarMontos(persona.rinde))}</b></> : <>rinde a la Caja Glauss <b>{pesosYDolares(persona.rinde)}</b></>} · su caja queda en $ 0</p>
       {Math.abs(diferencia) >= 1 && <p className="venta-ajuste">{diferencia > 0 ? `Se lleva ${pesosRedondos(diferencia)} más de lo que le corresponde.` : `Se lleva ${pesosRedondos(-diferencia)} menos de lo que le corresponde (${pesosRedondos(Math.max(0, persona.porRetirar))}).`}</p>}
-      {Math.abs(diferenciaRinde) >= 1 && <p className="cierre-nota">Según las ventas, gastos y pases tendría que rendir {pesosRedondos(persona.rindeCalculado)}; con lo que hay en su caja rinde {pesosRedondos(persona.rindePesos)} ({diferenciaRinde > 0 ? 'sobran' : 'faltan'} {pesosRedondos(Math.abs(diferenciaRinde))}). Puede ser plata que ya tenía antes, un arqueo, o un gasto o pase sin cargar.</p>}
+      {Math.abs(diferenciaRinde) >= 1 && <p className="cierre-nota">Según las ventas, gastos y pases tendría que rendir {pesosRedondos(persona.rindeCalculado)}; con lo que hay en su caja rinde {pesosYDolares(persona.rinde)}{persona.rinde.dolares && datos.cotizacion ? `, que con el dólar a ${money(datos.cotizacion)} son ${pesosRedondos(persona.rindePesos)}` : ''} ({diferenciaRinde > 0 ? 'sobran' : 'faltan'} {pesosRedondos(Math.abs(diferenciaRinde))}). Puede ser plata que ya tenía antes, un arqueo, o un gasto o pase sin cargar.</p>}
     </div> })}
     <div className="cierre-glauss"><h3>Caja Glauss después del cierre</h3><dl>{MEDIOS.filter(medio => medio !== 'dolares' || datos.glaussDespues.dolares !== 0).map(medio => <Fragment key={medio}><dt>{NOMBRE_MEDIO[medio]}</dt><dd>{importe(datos.glaussDespues[medio], medio)}</dd></Fragment>)}</dl></div>
     {error && <p className="login-error" role="alert">{error}</p>}
@@ -541,8 +558,7 @@ function CierresAnteriores({ cierres, ventas, movimientos }: { cierres: Cierre[]
     const ultimoDia = diaArgentina(cierre.created_at)
     const delPeriodo = egresos.filter(movimiento => movimiento.created_at <= cierre.created_at && (!desdeMomento || movimiento.created_at > desdeMomento) && (movimiento.persona !== 'glauss' || !anterior))
     const conPlataGlauss = egresos.filter(movimiento => movimiento.persona === 'glauss' && movimiento.created_at > cierre.created_at && (!siguiente || movimiento.created_at <= siguiente.created_at))
-    const enPesos = (movimiento: MovimientoCaja) => movimiento.medio === 'dolares' ? movimiento.monto * Number(cierre.cotizacion_usd ?? 0) : movimiento.monto
-    const pagadoGlauss = conPlataGlauss.reduce((suma, movimiento) => suma + enPesos(movimiento), 0)
+    const pagadoGlauss = sumarPorMedio(conPlataGlauss)
     const periodo = primerDia && primerDia !== ultimoDia ? `Del ${formatearFecha(primerDia)} al ${formatearFecha(ultimoDia)}` : `Del ${formatearFecha(ultimoDia)}`
     const filaPago = (movimiento: MovimientoCaja) => <li key={movimiento.id}><div><b>{movimiento.categoria ? CATEGORIAS_EGRESO[movimiento.categoria] : 'Egreso'}</b><span>{formatearFecha(movimiento.fecha)} · Caja {CAJAS[movimiento.persona]} · {METODOS_PAGO[movimiento.medio]}{movimiento.descripcion ? ` · ${movimiento.descripcion}` : ''}</span></div><strong>{formatearImporte(movimiento.monto, movimiento.medio)}</strong></li>
     return <article key={cierre.id} className="cierre-item">
@@ -558,11 +574,11 @@ function CierresAnteriores({ cierres, ventas, movimientos }: { cierres: Cierre[]
       </div>
       <table className="cierre-reparto">
         <thead><tr><th>Socio</th><th>Se llevó (su 50%)</th><th>Pasó a Caja Glauss</th></tr></thead>
-        <tbody>{datos.personas.map(persona => <tr key={persona.persona}><th>{RECIBIO[persona.persona]}</th><td>{pesosRedondos(persona.seLlevaPesos)}</td><td className={persona.rindePesos < 0 ? 'monto-negativo' : undefined}>{persona.rindePesos < 0 ? `Glauss le puso ${pesosRedondos(-persona.rindePesos)}` : pesosRedondos(persona.rindePesos)}</td></tr>)}</tbody>
+        <tbody>{datos.personas.map(persona => <tr key={persona.persona}><th>{RECIBIO[persona.persona]}</th><td>{pesosYDolares(persona.seLleva)}</td><td className={glaussLePone(persona.rinde) ? 'monto-negativo' : undefined}>{glaussLePone(persona.rinde) ? `Glauss le puso ${pesosYDolares(negarMontos(persona.rinde))}` : pesosYDolares(persona.rinde)}</td></tr>)}</tbody>
         <tfoot>
-          <tr><th colSpan={2}>Caja Glauss al cerrar</th><td>{pesosRedondos(datos.glaussDespuesPesos)}</td></tr>
-          {conPlataGlauss.length > 0 && <tr className="cierre-pagado"><th colSpan={2}>Pagado con la Caja Glauss</th><td>− {pesosRedondos(pagadoGlauss)}</td></tr>}
-          {conPlataGlauss.length > 0 && <tr><th colSpan={2}>Caja Glauss después de pagar</th><td>{pesosRedondos(datos.glaussDespuesPesos - pagadoGlauss)}</td></tr>}
+          <tr><th colSpan={2}>Caja Glauss al cerrar</th><td>{pesosYDolares(datos.glaussDespues)}</td></tr>
+          {conPlataGlauss.length > 0 && <tr className="cierre-pagado"><th colSpan={2}>Pagado con la Caja Glauss</th><td>− {pesosYDolares(pagadoGlauss)}</td></tr>}
+          {conPlataGlauss.length > 0 && <tr><th colSpan={2}>Caja Glauss después de pagar</th><td>{pesosYDolares(restarMontos(datos.glaussDespues, pagadoGlauss))}</td></tr>}
         </tfoot>
       </table>
       <div className="cierre-pagos">
